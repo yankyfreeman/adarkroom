@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Character window demo</title>
+<style>
+/* VOICE: quiet, sparse, the game's own hush.
+   IDEA: a small peephole into the dark room; you see the wanderer's face, and can look around.
+   PICTURE: a grayscale pixel scene lit only by the fire, rendered per pixel with dithering.
+   COLOUR and TYPE: black to white and the greys between; Times New Roman; 1px borders.
+   LAYOUT: mock of the room screen, notifications left, buttons centre, the window docked right. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#000,#eee);--dim:light-dark(#888,#777);--cd:light-dark(#ddd,#333)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Times New Roman",Times,serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1040px;margin:auto}
+h1{font-size:34px;line-height:1.05;font-weight:normal;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--dim);margin:0 0 28px;max-width:62ch}
+.game{display:grid;grid-template-columns:190px minmax(0,1fr) 320px;gap:28px;border-top:1px solid var(--ink);padding-top:22px;align-items:start}
+#notes{position:relative;height:300px;overflow:hidden;font-size:15px}
+#notes div{margin-bottom:12px}
+#notes::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;background:linear-gradient(transparent,var(--bg))}
+.loc{font-size:20px;margin:0 0 16px}
+.btn{position:relative;width:120px;min-height:34px;margin-bottom:8px;padding:6px 10px;border:1px solid var(--ink);background:none;color:inherit;font:inherit;text-align:center;cursor:pointer;display:block;overflow:hidden;isolation:isolate}
+.btn:hover{text-decoration:underline}
+.btn:focus-visible,canvas:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.btn .cd{position:absolute;inset:0 auto 0 0;background:var(--cd);z-index:-1}
+.store{margin-top:22px;border:1px solid var(--ink);padding:8px 10px;width:160px;font-size:15px}
+.store div{display:flex;justify-content:space-between}
+.win{border:1px solid var(--ink);padding:6px}
+.win .t{font-size:13px;display:flex;justify-content:space-between;margin:0 2px 5px;color:var(--dim)}
+canvas{display:block;width:100%;aspect-ratio:64/40;image-rendering:pixelated;background:#000;cursor:crosshair;touch-action:none}
+.track{position:relative;height:3px;background:var(--cd);margin:6px 2px 0}
+.thumb{position:absolute;top:0;height:3px;background:var(--ink)}
+.hint{font-size:13px;color:var(--dim);margin:6px 2px 0}
+.test{border:1px dashed var(--dim);padding:10px 12px 12px;margin:0 0 26px}
+.test .h{font-size:13px;color:var(--dim);margin:0 0 8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stages{display:flex;flex-wrap:wrap;gap:6px}
+.stages button{font:inherit;font-size:14px;color:inherit;background:none;border:1px solid var(--dim);padding:6px 10px;min-height:36px;cursor:pointer;display:flex;gap:7px;align-items:center}
+.stages button[aria-current=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.stages button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.dot{width:7px;height:7px;border-radius:50%;border:1px solid currentColor;flex:none}
+.dot.on{background:currentColor}
+.view{position:relative}
+.soon{position:absolute;inset:0;display:none;place-items:center;text-align:center;color:#888;font-size:14px;padding:12px;pointer-events:none}
+.soon.on{display:grid}
+.how{margin-top:44px;border-top:1px solid var(--ink);padding-top:22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.how h2{font-size:20px;font-weight:normal;margin:0 0 8px}
+.how p{margin:0 0 10px}
+pre{overflow-x:auto;border:1px solid var(--dim);padding:12px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;margin:0}
+.note{font-size:13px;color:var(--dim);margin-top:10px}
+@media(max-width:820px){.game{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.win{grid-column:1/-1;max-width:420px;order:-1}#notes{height:180px}.how{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:460px){.game{grid-template-columns:minmax(0,1fr)}#notes{order:3;height:auto}#notes::after{display:none}}
+</style>
+</head>
+<body>
+<main class="band">
+  <h1>A small window for the wanderer</h1>
+  <p class="sub">The window rests on the wanderer's face, lit by the fire. Move your cursor inside it and the view drifts the way you move: right toward the fire and woodpile, left toward the door and the night. Leave, and it settles back on the face. Use the test bar, or keys 1 to 9, to jump between stages.</p>
+
+  <nav class="test" aria-label="Test controls">
+    <p class="h"><span>Test controls: jump to any stage. Not part of the game.</span><span><span class="dot on" style="display:inline-block"></span> animated &nbsp; <span class="dot" style="display:inline-block"></span> comes next</span></p>
+    <div class="stages" id="stages"></div>
+  </nav>
+
+  <section class="game" aria-label="Mock of the game screen">
+    <div id="notes" aria-live="polite"></div>
+    <div>
+      <p class="loc" id="loc">A Firelit Room</p>
+      <div id="acts"></div>
+      <div class="store" id="store"><div><span id="l1">wood</span><span id="wood">4</span></div><div><span id="l2">fire</span><span id="fire">burning</span></div></div>
+    </div>
+    <div class="win">
+      <div class="t"><span>the wanderer</span><span id="where">by the fire</span></div>
+      <div class="view"><canvas id="cv" width="64" height="40" tabindex="0" role="img" aria-label="The wanderer's face, lit by the fire. Move the cursor or use arrow keys to look around."></canvas><div class="soon" id="soon">this stage comes next</div></div>
+      <div class="track" aria-hidden="true"><div class="thumb" id="thumb"></div></div>
+      <p class="hint">Move inside to look around. Arrow keys work too; Esc looks back.</p>
+    </div>
+  </section>
+
+  <section class="how">
+    <div>
+      <h2>How it plugs into the game</h2>
+      <p>One new module, <code>script/character.js</code>, owns a 64×40 canvas. The room behind it is a small grey map lit by the fire each frame, so the face brightens when you stoke and fades into the dark as the fire dies. No image files.</p>
+      <p>It reads the game's own state: <code>Room.fire</code> sets the light, <code>$SM.get('stores.wood')</code> sets the woodpile. The only animation is a blink, a slow breath, the flame and a little snow under the door. The eyes glance the way you look.</p>
+      <p class="note">Wood and fire numbers here are a tiny mock, not the real game logic.</p>
+    </div>
+    <pre><code>// script/character.js
+var Character = {
+  init: function() {
+    var c = $('&lt;canvas id="charWin" width="64" height="40"&gt;')
+      .appendTo('#wrapper');
+    c.on('pointermove', Character.look)   // pan by cursor direction
+     .on('pointerleave', Character.home); // glide back to the face
+    $.Dispatch('stateUpdate').subscribe(Character.sync);
+    requestAnimationFrame(Character.frame);
+  },
+  sync: function() {
+    Character.fire = Room.fire.value;           // 0..4
+    Character.wood = $SM.get('stores.wood', true);
+  }
+};</code></pre>
+  </section>
+</main>
+<script>
+{
+const cv=document.getElementById('cv'),g=cv.getContext('2d');
+const W=200,H=72,VW=64,VH=40,HOME={x:72,y:17};
+const alb=new Float32Array(W*H),emi=new Float32Array(W*H);
+const img=g.createImageData(VW,VH);
+const BAY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+const FIRE=['dead','smoldering','flickering','burning','roaring'],LIGHT=[0.03,0.4,0.75,1.1,1.5];
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let st0=0,doorO=0,sNow=null,fired=new Set(),wood=4,fire=3,fl=LIGHT[3],stage=null,t=0,tick=0,flick=1,blinkAt=2,glance=0;
+const cam={x:HOME.x,y:HOME.y},tgt={x:HOME.x,y:HOME.y};
+let inside=false,lastX=null,lastY=null,edge={x:0,y:0},homeTimer=0;
+const flakes=Array.from({length:7},(_,i)=>({x:10+i*4,s:0.04+i*0.013,p:i*0.9}));
+
+let solid=false,FA=1;
+function R(x,y,w,h,a,b=alb){x|=0;y|=0;const z=solid&&b===alb;for(let j=Math.max(0,y);j<Math.min(H,y+h);j++)for(let i=Math.max(0,x);i<Math.min(W,x+w);i++){const k=j*W+i;b[k]=FA<1?b[k]*(1-FA)+a*FA:a;if(z)emi[k]*=1-FA}}
+function D(cx,cy,rx,ry,a,b=alb){for(let j=Math.floor(cy-ry);j<=cy+ry;j++)for(let i=Math.floor(cx-rx);i<=cx+rx;i++){const u=(i-cx)/rx,v=(j-cy)/ry;if(u*u+v*v<=1&&i>=0&&i<W&&j>=0&&j<H){const k=j*W+i;b[k]=FA<1?b[k]*(1-FA)+a*FA:a;if(solid&&b===alb)emi[k]*=1-FA}}}
+function P(x,y,a,b=emi){x=Math.round(x);y=Math.round(y);if(x>=0&&x<W&&y>=0&&y<H)b[y*W+x]=Math.max(b[y*W+x],a)}
+
+function head(b,sh){
+  D(104+sh,30-b,12,13,0.24);R(92+sh,30-b,25,10,0.24);                    // hood
+  D(104+sh,31-b,6.5,7.5,0.76);                                         // face
+  R(98+sh,24-b,13,2,0.34);                                             // hood's shadow on brow
+  const blink=t>blinkAt&&t<blinkAt+0.14;if(t>blinkAt+0.14)blinkAt=t+2.5+Math.random()*3.5;
+  const ex=glance+sh;
+  if(blink){R(100+sh,30-b,3,1,0.45);R(106+sh,30-b,3,1,0.45)}
+  else{R(100+ex,29-b,2,2,0.04);R(107+ex,29-b,2,2,0.04);P(101+ex,29-b,0.14);P(108+ex,29-b,0.14)}
+  R(99+sh,27-b,4,1,0.5);R(106+sh,27-b,4,1,0.5);                           // brows
+  R(104+sh,31-b,1,2,0.6);R(102+sh,35-b,5,1,0.42);                         // nose, mouth
+}
+function build(){
+  if(stage&&stage.scene==='forest')return buildForest();
+  if(stage&&stage.scene==='path')return buildPath();
+  if(stage&&stage.scene==='world')return buildWorld();
+  if(stage&&stage.scene==='fab')return buildFab();
+  if(stage&&stage.scene==='ship')return buildShip();
+  alb.fill(0);emi.fill(0);
+  // wall planks, rafters, floor
+  R(0,0,W,60,0.36);for(let x=4;x<W;x+=11)R(x,0,1,60,0.3);
+  R(0,0,W,4,0.22);R(0,4,W,1,0.14);for(let x=20;x<W;x+=46)R(x,4,3,6,0.22);
+  R(0,60,W,12,0.46);for(let y=63;y<H;y+=4)R(0,y,W,1,0.36);
+  // window with night sky, moon, stars
+  R(46,12,22,20,0.2);R(48,14,18,16,0);R(48,14,18,16,0.07,emi);
+  D(61,19,2.4,2.4,0.8,emi);
+  [[51,17],[55,25],[52,27],[64,26],[58,16]].forEach(([x,y],i)=>P(x,y,(Math.sin(t*1.3+i*2)>0.3)?0.45:0.2));
+  R(56,14,1,16,0.2);R(48,22,18,1,0.2);R(56,14,1,16,0,emi);R(48,22,18,1,0,emi);
+  // door, cold light at its edges, snow drifting under it
+  R(6,22,30,38,0.18);R(8,24,26,36,0.55);for(let x=14;x<34;x+=6)R(x,24,1,36,0.4);R(28,40,3,2,0.2);
+  R(34,24,1,36,0.3,emi);R(8,59,26,1,0.26,emi);
+  const gw=Math.round(doorO*18);if(gw){R(8,24,gw,36,0);R(8,24,gw,36,0.2,emi);for(let k=0;k<5;k++)P(8+((k*7+tick*3)%gw),26+((k*13+tick*5)%32),0.55)}
+  for(const f of flakes){const p=(t*f.s*10+f.p)%4;if(p<2.6)P(10+f.x%22+p*9,59+Math.sin(t*2+f.p)*0.6+p*0.9,0.5-p*0.15)}
+  // woodpile grows with wood
+  const n=stage&&stage.id==='stranger'?0:Math.min(wood,14);for(let k=0;k<n;k++){const row=k<5?0:k<9?1:k<12?2:3,col=k-[0,5,9,12][row];const x=170+col*5+row*2.5,y=57-row*4;D(x,y,2.4,2,0.5);R(Math.round(x),Math.round(y),1,1,0.3)}
+  // fire ring and logs
+  R(138,57,26,3,0.48);for(let x=139;x<163;x+=5)D(x,58,2,1.6,0.52);R(142,54,18,2,0.28);R(146,53,10,1,0.24);
+  if(sNow)drawStranger(sNow);
+  // the wanderer, seated, facing us
+  const b=Math.sin(t*1.6)>0.6?1:0; // slow breath
+  const sh=fire<=1&&(t%3.2)<0.5?((tick%2)?1:-1):0; // shivers in the cold
+  R(92,56,26,4,0.3);
+  for(let y=38;y<58;y++){const h=11+(y-38)*0.45;R(104-h,y,h*2+1,1,0.26)}
+  R(113,45-b,14,3,0.24);R(127,45-b,2,2,0.7);                     // arm, hand to the fire
+  head(b,sh);
+  // flames, sparks, smoke
+  const s=fl/1.5,prof=[2,4,7,9,10,8,6,3,2];
+  for(let i=0;i<prof.length;i++){const h=Math.max(0,Math.round(prof[i]*s*(0.8+0.35*Math.sin(tick*1.9+i*2.3))));for(let j=0;j<h;j++)P(147+i,53-j,1-j/(h+2)*0.6)}
+  if(s>0.3&&tick%5<3)P(150+(tick%3),44-(tick%5)*2*s,0.7);
+  if(fire>0)for(let k=0;k<4;k++){const y=40-((t*3+k*9)%34);P(151+Math.sin(y*0.3+k)*2,y,0.07+fire*0.02)}
+  if(fire===0)P(150,52,0.35);
+}
+
+// A Silent Forest: grey sky, wind, snow, the lit hut behind, sticks to gather
+const SNOW=Array.from({length:46},(_,i)=>({x:(i*73)%W,y:(i*37)%60,v:6+(i%5)*1.5}));
+let carried=0;
+function Q(x,y,a){x=Math.round(x);y=Math.round(y);if(x>=0&&x<W&&y>=0&&y<H){emi[y*W+x]=a;alb[y*W+x]=0}}
+const HUTS=[[10,56,42],[128,57,30],[162,57,34],[60,55,24],[140,50,16],[176,49,18],[84,50,16],[40,48,14],[118,49,14],[188,50,12],[0,49,12],[156,47,12],[100,47,12],[66,47,14],[26,46,12],[132,46,12]];
+const VNAME=c=>c<=1?'A Lonely Hut':c<=4?'A Tiny Village':c<=8?'A Modest Village':c<=12?'A Large Village':'A Raucous Village';
+let huts=1;
+function hut(x,base,w,wind){
+  const h=Math.round(w*0.57),rh=Math.round(w*0.29),cx=x+w/2,chx=x+Math.round(w*0.76);
+  R(x,base-h,w,h,0.3);for(let y=base-h+2;y<base;y+=4)R(x,y,w,1,0.24);
+  R(chx,base-h-rh-2,Math.max(2,Math.round(w*0.12)),rh+2,0.3);
+  for(let j=0;j<rh;j++){const hw=w/2+2-j*(w/2+2)/rh;R(cx-hw,base-h-j,hw*2,1,0.88)}
+  const ww=Math.max(2,Math.round(w*0.2));R(x+Math.round(w*0.28),base-h+Math.round(h*0.35),ww,Math.max(2,Math.round(ww*0.85)),0.78,emi);
+  if(w>20){R(x+Math.round(w*0.28)+Math.floor(ww/2),base-h+Math.round(h*0.35),1,ww,0.3,emi)}
+  R(x+Math.round(w*0.66),base-Math.round(h*0.5),Math.max(2,Math.round(w*0.18)),Math.round(h*0.5),0.14);
+  const n=w>20?6:3;for(let k=0;k<n;k++){const p=(t*0.6+k/n+x*0.01)%1;Q(chx+1+p*(w*0.35+wind*w*0.4)+Math.sin(t*2+k)*1.2,base-h-rh-3-p*w*0.35,0.42+p*0.15)}
+}
+function villagers(n){
+  for(let k=0;k<n;k++){
+    const span=170,sp=3+(k%4)*1.3,ph=(k*61)%span,u=(t*sp+ph)%(span*2),x=Math.round(8+(u<span?u:span*2-u)),y=k%2?58:56;
+    const st=Math.floor(t*4+k)%2;
+    R(x,y-6,2,5,0.2);R(x,y-8,2,2,0.62);R(x+(st?0:1),y-1,1,1,0.2);
+  }
+}
+// A Dusty Path: the edge of the village, a road east, dust on the wind
+let packed=0,embarkAt=-1;
+function walker(x,base,sc,still){
+  const ph=still?0:Math.floor(t*4)%4,a=Math.round([0,1,0,-1][ph]*2*sc),bob=ph%2&&sc>0.5?1:0,u=v=>Math.max(1,Math.round(v*sc));
+  const bh=u(15),top=base-u(5)-bh-bob;
+  R(x-u(3),top,u(7),bh,0.26);R(x-u(6),top+u(1),u(4),u(8)+packed*u(1),0.4);    // cloak, pack
+  R(x-u(2),top-u(6),u(6),u(6),0.26);R(x+u(2),top-u(4),u(2),u(2),0.7);           // hood, face turned east
+  R(x-u(2)+a,base-u(5),u(2),u(5),0.2);R(x+u(1)-a,base-u(5),u(2),u(5),0.2);       // legs
+}
+// the journey: night falls, then four beats on the road; he fades in and out at the start, middle and end, the fourth is empty
+const BEATS=[[61,0.75],[53,0.48],[46,0.26],[46,0.26]],BEAT0=2.2,BEATLEN=3.6,JOURNEY=BEAT0+BEATLEN*4;
+let night=0,pool=null;
+function beatAt(ts){if(ts<BEAT0)return null;const i=Math.floor((ts-BEAT0)/BEATLEN);if(i>3)return null;const u=(ts-BEAT0-i*BEATLEN)/BEATLEN;
+  const a=u<0.35?u/0.35:u<0.6?1:Math.max(0,1-(u-0.6)/0.35);const[y,sc]=BEATS[i];return{i,y,sc,x:Math.round(190-(y-44)/28*84),a:a*a*(3-2*a)}}
+function buildPath(){
+  alb.fill(0);emi.fill(0);
+  const wind=0.5+0.5*Math.sin(t*0.4),ts=embarkAt<0?-1:t-embarkAt;
+  night=ts<0?0:Math.min(1,ts/2);const day=1-night;
+  for(let y=0;y<45;y++)R(0,y,W,1,(0.74-y*0.001)*day+0.04*night,emi);  // dusty sky, or night
+  for(let x=120;x<W;x+=9){const h=2+((x*7)%5);R(x,44-h,6+((x*3)%5),h,0.6*day+0.015*night,emi)} // low ruins on the horizon
+  if(night>0)for(let k=0;k<60;k++){const x=(k*47+11)%W,y=(k*23+3)%41;if(y<44-((x*7)%5)-3)P(x,y,night*(k%5===0?0.95:0.45+0.35*Math.sin(t*(0.8+k%3)+k)))} // stars
+  solid=true;
+  R(0,44,W,28,0.6);
+  for(let y=44;y<H;y++){const p=(y-44)/28,cx=190-p*84,hw=1+p*16;R(cx-hw,y,hw*2,1,0.8)} // the road east
+  for(let k=0;k<30;k++)R((k*37)%W,46+(k*11)%25,1,1,0.42);                    // stones
+  hut(6,46,16,wind);hut(26,46,14,wind);for(let x=44;x<66;x+=4)R(x,40,1,7,0.22);R(44,42,22,1,0.22); // last huts, fence
+  R(150,30,2,22,0.2);R(144,31,13,3,0.24);R(157,32,1,1,0.24);                 // signpost pointing east
+  if(ts<0){
+    const b=Math.sin(t*1.6)>0.6?1:0,flap=(tick%3===0&&wind>0.8)?1:0;
+    if(packed){const pw=3+packed*3,top=38-packed*3-b;R(93-pw,top,pw+4,22,0.44);R(93-pw,top,pw+4,1,0.6);R(93-pw,top+8,pw+4,1,0.34)} // pack slung behind the left shoulder
+    for(let y=38;y<60;y++){const h=10+(y-38)*0.35;R(104-h,y,h*2+1,1,0.26);if(y>44&&(y+tick)%3===0)R(104+h+1,y,flap+Math.round(wind),1,0.26)}
+    if(packed)R(99,38-b,2,16,0.18); // strap across the chest
+    head(b,0);
+  }else{
+    pool=beatAt(ts);
+    if(pool&&pool.i<3){FA=pool.a;walker(pool.x,pool.y,pool.sc,true);FA=1}
+  }
+  solid=false;
+  if(day>0)for(let k=0;k<34;k++){const y=(k*29)%60+2,x=((k*53+t*(10+wind*22)*(1+(k%3)*0.4))%(W+20))-10;Q(x,y,0.6);if(k%2)Q(x-1,y,0.66)} // drifting dust
+  if(ts<0)pool=null;
+  if(ts>=JOURNEY&&!fired.has('east')){fired.add('east');note('the compass points east.')}
+}
+// A Barren World: white sun, cracked earth, heat shimmer; walking scrolls the land, water runs low
+let water=8,dist=0,walkUntil=0,vis=0;
+function buildWorld(){
+  alb.fill(0);emi.fill(0);
+  const glare=water<=2?(3-water)*0.06:0,walking=t<walkUntil,o=Math.round(vis);
+  for(let y=0;y<44;y++)R(0,y,W,1,(y<22?0.62:y<38?0.72:0.82)+glare,emi);                     // bleached sky
+  D(168,22,4.5,4.5,1,emi);D(168,22,7.5,7.5,0.82,emi);D(168,22,4.5,4.5,1,emi);for(let a=0;a<12;a++){const r=10+(a%2)*2+(Math.floor(t*2)+a)%2;P(168+Math.cos(a*0.52)*r,22+Math.sin(a*0.52)*r,0.98)} // sun
+  const sx=v=>((v%W)+W)%W;
+  for(let k=0;k<6;k++){const x=sx(18+k*9-o*0.15),h=5+((k*5)%7);R(x,44-h,4+(k%3),h,0.55,emi);if(k%2)R(x+1,44-h-2,1,2,0.55,emi)} // ruined city far off
+  solid=true;
+  R(0,44,W,28,0.758);
+  for(let k=0;k<40;k++){const x=sx((k*41)-o),y=46+(k*13)%26,len=2+(k%4);for(let j=0;j<len;j++)R(x+j,y+((j+k)%2),1,1,0.45)} // cracks
+  const tx=sx(160-o*0.7);R(tx,30,2,15,0.2);R(tx-4,33,4,1,0.2);R(tx+2,30,4,1,0.2);R(tx-4,31,1,2,0.2);R(tx+5,28,1,2,0.2); // dead tree
+  const bx=sx(40-o);R(bx,62,5,2,0.92);R(bx+5,61,2,2,0.92);R(bx+1,62,1,1,0.5);    // bleached bones
+  const ox=sx(120-o*0.5);if(ox>60&&ox<190){R(ox,40,9,4,0.4);for(let j=0;j<4;j++)R(ox+4-j,36+j,j*2+1,1,0.4);R(ox+4,34,1,2,0.2)} // outpost tent
+  // the wanderer: sun-bleached cloak, scarf over the mouth, squinting
+  const b=walking?(Math.floor(t*5)%2):(Math.sin(t*1.6)>0.6?1:0);
+  D(104,61,13,1.5,0.4);                                                         // short noon shadow
+  for(let y=38;y<60;y++){const h=10+(y-38)*0.35;R(104-h,y,h*2+1,1,0.34)}
+  head(b,0);
+  R(98,33-b,13,5,0.5);R(98,34-b,13,1,0.42);                                     // scarf
+  if(!(t>blinkAt&&t<blinkAt+0.14)){R(100+glance,29-b,2,2,0.76);R(107+glance,29-b,2,2,0.76);R(100+glance,30-b,2,1,0.04);R(107+glance,30-b,2,1,0.04)} // squint
+  solid=false;
+  for(let k=0;k<14;k++){const x=(k*29+tick*(k%3?1:-1))%W;Q(((x%W)+W)%W,43+(k%2),0.78)}  // heat shimmer on the horizon
+}
+// A Whirring Fabricator: a dark machine room, the cold glow of the fabricator, a slow hum
+let alloy=6,made=0,fabAt=-9,hum=1;
+const ITEMS=['energy blade','glowstone','hypo','disruptor'];
+function buildFab(){
+  alb.fill(0);emi.fill(0);
+  const fs=t-fabAt,busy=fs>=0&&fs<4;
+  R(0,0,W,60,0.3);for(let y=8;y<60;y+=13)R(0,y,W,1,0.2);for(let x=6;x<W;x+=24)R(x,0,1,60,0.22); // metal panels
+  for(let x=6;x<W;x+=24)for(let y=10;y<60;y+=13){R(x+3,y,1,1,0.5);R(x+20,y,1,1,0.5)}             // rivets
+  R(0,60,W,12,0.38);for(let x=0;x<W;x+=3)R(x,61,1,11,0.26);                                        // floor grate
+  for(let k=0;k<3;k++){const x=18+k*15;R(x,46-(k%2)*9,13,14+(k%2)*9,0.46);R(x+2,49-(k%2)*9,9,1,0.08,emi)} // alloy crates, faint seams
+  for(let x=60;x<134;x++){const y=Math.round(63+Math.sin(x*0.09)*2);R(x,y,1,2,0.18)}             // cable
+  // the fabricator
+  R(132,14,48,46,0.36);R(134,16,44,2,0.5);R(132,58,48,2,0.3);
+  const glow=busy?0.5+0.4*Math.abs(Math.sin(fs*9)):0.32+0.06*Math.sin(t*2.2);
+  R(146,22,22,22,0.12);R(147,23,20,20,glow,emi);                                                   // chamber
+  if(busy){const sy=23+Math.floor((fs*12)%20);R(147,sy,20,1,1,emi)}                               // scan line
+  for(let k=0;k<6;k++){const on=busy?((Math.floor(fs*10)+k)%6<2):((Math.floor(t*0.8))%6===k);R(173,20+k*5,3,3,on?0.95:0.12,emi)} // status lights
+  for(let k=0;k<4;k++){const ph=(tick+k)%4;R(136,22+k*6,6,1,ph<2?0.25:0.55)}                     // vent fins turning
+  R(146,48,22,4,0.25);
+  if(made&&!busy){const it=(made-1)%ITEMS.length;
+    if(it===0)R(150,49,14,1,0.95,emi);else if(it===1)D(157,49.5,2,1.5,0.9,emi);else if(it===2){R(152,49,9,2,0.7,emi);R(161,49,2,1,0.9,emi)}else{R(150,49,10,2,0.55,emi);R(160,48,4,3,0.8,emi)}}
+  hum=(busy?1.4+0.3*Math.sin(fs*30):1)*(0.95+0.05*Math.sin(t*2.2));
+  // the wanderer, standing, lit cold from the right
+  const b=Math.sin(t*1.6)>0.6?1:0;
+  for(let y=38;y<60;y++){const h=10+(y-38)*0.35;R(104-h,y,h*2+1,1,0.26)}
+  head(b,0);
+  if(busy)P(102+glance,29-b,0.5),P(109+glance,29-b,0.5);                                          // the glow in his eyes
+}
+// An Old Starship: the ship in its crater at night; lift off and it climbs into the stars
+let hull=0,engine=0,liftAt=-1,shipY=0,eng=0,hatch=1;
+function buildShip(){
+  alb.fill(0);emi.fill(0);
+  const ls=liftAt<0?-1:t-liftAt;
+  shipY=ls<3?0:-((ls-3)**2)*2.3;hatch=ls<0?1:ls<1.5?1:Math.max(0,1-(ls-1.5)*2);
+  eng=ls<0?0.15+engine*0.08:ls<1.5?0.2:ls<3?0.2+(ls-1.5)*0.6:ls<9?1.1:Math.max(0,1.1-(ls-9)*0.5);
+  const shake=ls>1.5&&ls<6?(tick%2?1:-1):0,dy=Math.round(shipY),sx=shake;
+  for(let y=0;y<52;y++)R(0,y,W,1,0.04,emi);                                           // night sky
+  D(64,9,3.5,3.5,0.85,emi);D(65,8,2.5,2.5,0.04,emi);                                  // thin moon
+  for(let k=0;k<70;k++){const x=(k*47+5)%W,y=(k*29+2)%48;P(x,y,k%6===0?0.9:0.35+0.3*Math.sin(t*(0.7+k%3)+k))}
+  solid=true;
+  R(0,52,W,20,0.42);for(let x=120;x<W;x++){const d=Math.abs(x-162)/40;if(d<1){const y=Math.round(52+(1-d*d)*5);R(x,52,1,y-52,0.3)}} // ground and crater
+  for(let k=0;k<20;k++)R((k*37)%W,55+(k*7)%16,2,1,0.32);
+  hut(10,52,14,0.3);hut(30,52,12,0.3);                                                  // the village, far behind
+  if(dy>-90){
+    // hull resting on its legs
+    R(146+sx,46+dy,2,8,0.3);R(176+sx,46+dy,2,8,0.3);R(161+sx,48+dy,2,6,0.3);
+    D(162+sx,40+dy,27,8,0.4);R(136+sx,39+dy,52,1,0.5);D(172+sx,33+dy,8,5,0.46);
+    R(168+sx,32+dy,7,2,0.5,emi);                                                        // cockpit glass
+    for(let k=0;k<6;k++)R(141+k*8+sx,42+dy,1,4,0.3);                                    // hull plates
+    for(let k=0;k<hull;k++)R(140+(k*11)%40+sx,36+dy+(k%2)*5,4,2,0.62);                   // fresh patches
+    R(148+sx,40+dy,5,6,0.2);if(hatch>0)R(149+sx,41+dy,3,5,0.6*hatch,emi);               // hatch
+    if(ls<3&&Math.floor(t*1.2)%2)P(188+sx,38+dy,0.95);P(136+sx,38+dy,ls<0?0.4:0.8);      // beacon
+    for(let k=0;k<3;k++){const x=150+k*12+sx;R(x,48+dy,3,1,0.2+eng*0.7,emi)}           // thrusters
+    if(eng>0.5)for(let k=0;k<3;k++)for(let j=0;j<Math.round(eng*10);j++)P(151+k*12+sx+((tick+j)%3===0?1:0),49+dy+j,Math.max(0,1-j*0.09)) // exhaust
+  }
+  if(ls>=9&&ls<13){const a=Math.sin(Math.min(1,(ls-9)/4)*Math.PI);P(158,3,0.4+a*0.6);P(159,3,a*0.5)} // the last bright star
+  // the wanderer, watching; he fades as he boards
+  FA=ls<0?1:Math.max(0,1-ls/1.5);
+  if(FA>0){const b=Math.sin(t*1.6)>0.6?1:0;for(let y=38;y<60;y++){const h=10+(y-38)*0.35;R(104-h,y,h*2+1,1,0.26)}head(b,0)}
+  FA=1;solid=false;
+  if(ls>=9&&!fired.has('free')){fired.add('free');note('the ship has broken free of the atmosphere.')}
+}
+function buildForest(){
+  alb.fill(0);emi.fill(0);
+  const wind=0.5+0.5*Math.sin(t*0.35)+0.25*Math.sin(t*1.3),sway=Math.round(wind*1.4);
+  for(let y=0;y<56;y++)R(0,y,W,1,0.6+y*0.0015,emi);                         // overcast sky
+  for(let x=0;x<W;x+=7){const h=10+((x*13)%9);for(let j=0;j<h;j++){const w=Math.round(j*0.35);R(x+3-w,56-h+j,w*2+1,1,0.47,emi)}} // far pines in fog
+  for(let x=0;x<W;x+=5)R(x,52+(x%3),5,4,0.47,emi);
+  solid=true;
+  R(0,56,W,16,0.9);                                                         // snow ground
+  for(let k=0;k<9;k++)R(50+k*6,58+(k%2),2,1,0.55);                          // footprints from the hut
+  // bare trees, tops bending with the wind
+  [[70,8],[132,4],[150,10],[170,2],[186,7]].slice(0,stage.id==='village'?Math.max(0,5-Math.floor(huts/3)):5).forEach(([x,top],n)=>{
+    for(let y=top;y<57;y++){const off=y<30?Math.round(sway*(30-y)/26):0,w=y>48?3:2;R(x+off,y,w,1,0.16)}
+    for(let k=0;k<4;k++){const by=top+6+k*8,dir=k%2?1:-1,len=5+((n+k)%3)*2,off=Math.round(sway*(30-by)/26);for(let j=0;j<len;j++)R(x+off+1+dir*j+(dir<0?0:1),by-Math.floor(j/2)+(j>len-2?0:0),1,1,0.18)}
+  });
+  // huts: just the first one in the forest, more as the village grows
+  const vil=stage.id==='village',list=vil?HUTS.slice(0,huts).sort((a,b)=>a[1]-b[1]):[HUTS[0]];
+  for(const h of list)hut(h[0],h[1],h[2],wind);
+  if(vil)villagers(Math.min(16,(huts-1)*2));
+  // sticks left on the snow
+  if(!vil)for(let k=carried;k<5;k++){const x=140+k*11,y=60+(k%2)*2;R(x,y,7,1,0.25);R(x+2,y-1,3,1,0.25)}
+  // the wanderer, standing in the wind
+  const b=Math.sin(t*1.6)>0.6?1:0,flap=(tick%3===0&&wind>0.8)?1:0;
+  for(let y=38;y<60;y++){const h=10+(y-38)*0.35;R(104-h,y,h*2+1,1,0.26);if(y>44&&(y+tick)%3===0)R(104+h+1,y,flap+Math.round(wind),1,0.26)}
+  for(let k=0;k<carried;k++)R(95,46+k*2-b,19,1,0.48);                       // bundle in his arms
+  if(carried)R(99,45-b,3,2+carried*2,0.7);
+  head(b,0);
+  const bp=(t%3.4);if(bp<0.7){const q=bp/0.7;for(let k=0;k<3;k++)P(107+q*8+k,34-b-q*2+(k%2),0.85-q*0.5)} // breath in the cold
+  solid=false;
+  for(const f of SNOW){const y=(f.y+t*f.v)%60,x=((f.x+t*(4+wind*14)+Math.sin(t+f.y)*2)%W+W)%W;P(x,y,0.97)}
+}
+
+// the stranger: stumbles in, collapses in the corner, warms, then stands by the fire
+function strangerAt(ts){
+  if(ts<3)return null;
+  if(ts<6.5)return{x:22+(ts-3)/3.5*22,pose:'walk',slow:true};
+  if(ts<20)return{x:44,pose:'huddle',sh:ts<15};
+  if(ts<21)return{x:44,pose:'stand',dir:1};
+  if(ts<31)return{x:44+(ts-21)/10*122,pose:'walk'};
+  return{x:166,pose:'stand',dir:-1};
+}
+function doorAt(ts){return ts<1.5?0:ts<2.5?ts-1.5:ts<7?1:ts<8?8-ts:0}
+const STORY=[[6.5,'a ragged stranger stumbles through the door and collapses in the corner.'],[9,'the stranger shivers, and mumbles quietly. her words are unintelligible.'],[15,'the stranger in the corner stops shivering. her breathing calms.'],[31,'the stranger is standing by the fire. she says she can help. says she builds things.']];
+function drawStranger(s){
+  const A=0.55,F=0.78,x=Math.round(s.x);
+  if(s.pose==='huddle'){const j=s.sh&&tick%2?1:0;D(x+j,55,7,5,A);D(x+4+j,50,3.5,3.5,A);R(x+5+j,50,2,2,0.3);return}
+  if(s.pose==='walk'){const ph=Math.floor(t*(s.slow?3:4))%4,a=[0,2,0,-2][ph],bob=ph%2;
+    for(let y=38;y<56;y++){const h=3+(y-38)*0.22;R(x-h,y+bob,h*2+1,1,A)}
+    D(x+1,35+bob,3.5,3.5,A);R(x+3,35+bob,2,2,F);R(x-1+a,56,2,4,0.3);R(x+1-a,56,2,4,0.3);return}
+  const b=Math.sin(t*1.4+1)>0.6?1:0,d=s.dir;
+  for(let y=38;y<60;y++){const h=3+(y-38)*0.25;R(x-h,y-(y<50?b:0),h*2+1,1,A)}
+  D(x+d,35-b,3.5,3.5,A);R(d<0?x-3:x+2,35-b,2,2,F);
+  if(d<0){R(x-9,46-b,6,2,A);R(x-11,46-b,2,2,F)}
+}
+
+function render(){
+  const cx=Math.round(cam.x),cy=Math.round(cam.y),L=fl*flick,d=img.data,forest=stage&&stage.scene==='forest';
+  for(let y=0;y<VH;y++)for(let x=0;x<VW;x++){
+    const wx=cx+x,wy=cy+y,i=wy*W+wx;
+    const fx=wx-151,fy=wy-50,mx=wx-58,my=wy-26,dx=wx-34,dy=wy-46;
+    const ox=wx-18,oy=wy-44;
+    const light=stage.scene==='ship'?0.44+0.4*hatch/(1+((wx-150)**2+(wy-44-Math.round(shipY))**2)/200)+eng*1.2/(1+((wx-162)**2+(wy-54-Math.round(shipY))**2)/500):stage.scene==='fab'?0.08+hum*1.0/(1+((wx-157)**2+(wy-33)**2)/1700)+0.22/(1+((wx-40)**2+(wy-48)**2)/400):stage.scene==='world'?0.95:stage.scene==='path'?0.85*(1-night)+0.3*night+(pool?1.1*pool.a/(1+((wx-pool.x)**2+((wy-pool.y+3)*1.6)**2)/(70*pool.sc+6)):0):forest?0.8+0.35/(1+((wx-26)**2+(wy-44)**2)/140):0.07+doorO*0.7/(1+(ox*ox+oy*oy)/500)+L/(1+(fx*fx+fy*fy)/1500)+0.22/(1+(mx*mx+my*my)/300)+0.12/(1+(dx*dx+dy*dy)/200);
+    const v=Math.min(1,alb[i]*light+emi[i]);
+    const q=Math.max(0,Math.min(10,Math.floor(v*10+0.3+(BAY[(wx&3)+(wy&3)*4]/16-0.5)*0.45)));
+    const c=Math.round(q*25.5),o=(y*VW+x)*4;d[o]=d[o+1]=d[o+2]=c;d[o+3]=255;
+  }
+  g.putImageData(img,0,0);
+}
+
+const where=document.getElementById('where'),thumb=document.getElementById('thumb');
+function ui(){
+  thumb.style.left=(cam.x/W*100)+'%';thumb.style.width=(VW/W*100)+'%';
+  const c=cam.x+VW/2;if(stage&&stage.scene==='ship'){where.textContent=c<75?'the village':c<128?'the wanderer':cam.y<8?'the sky':'the ship';return}
+  if(stage&&stage.scene==='fab'){where.textContent=c<75?'the alloy crates':c<128?'the wanderer':'the fabricator';return}
+  if(stage&&stage.scene==='world'){where.textContent=c<75?'the ruins':c<130?'the wanderer':'the sun';return}
+  if(stage&&stage.scene==='path'){where.textContent=c<75?'the village edge':c<130?'the wanderer':'the road east';return}
+  if(stage&&stage.scene==='forest'){where.textContent=stage.id==='village'?(c<62?'the first hut':c<128?'the square':'the huts'):c<62?'the hut':c<128?'the clearing':'the trees';return}where.textContent=c<45?'the door':c<80?'the window':c<125?'by the fire':c<158?'the fire':'the woodpile';
+}
+function clamp(){tgt.x=Math.max(0,Math.min(W-VW,tgt.x));tgt.y=Math.max(0,Math.min(H-VH,tgt.y))}
+
+cv.addEventListener('pointerenter',e=>{inside=true;lastX=e.clientX;lastY=e.clientY;clearTimeout(homeTimer)});
+cv.addEventListener('pointermove',e=>{
+  if(e.pointerType!=='mouse'&&!e.buttons)return;
+  const r=cv.getBoundingClientRect(),k=VW/r.width*1.2;
+  if(lastX!==null){tgt.x+=(e.clientX-lastX)*k;tgt.y+=(e.clientY-lastY)*k;clamp()}
+  lastX=e.clientX;lastY=e.clientY;
+  const u=(e.clientX-r.left)/r.width,v=(e.clientY-r.top)/r.height;
+  edge.x=u>0.88?1:u<0.12?-1:0;edge.y=v>0.85?1:v<0.15?-1:0;
+});
+cv.addEventListener('pointerdown',e=>{lastX=e.clientX;lastY=e.clientY});
+cv.addEventListener('pointerleave',()=>{inside=false;edge={x:0,y:0};lastX=null;homeTimer=setTimeout(()=>{tgt.x=HOME.x;tgt.y=HOME.y},700)});
+cv.addEventListener('keydown',e=>{
+  const m={ArrowLeft:[-8,0],ArrowRight:[8,0],ArrowUp:[0,-6],ArrowDown:[0,6]}[e.key];
+  if(m){tgt.x+=m[0];tgt.y+=m[1];clamp();e.preventDefault()}
+  if(e.key==='Escape'||e.key==='Home'){tgt.x=HOME.x;tgt.y=HOME.y}
+});
+
+const notes=document.getElementById('notes'),woodEl=document.getElementById('wood'),fireEl=document.getElementById('fire');
+function note(s){const d=document.createElement('div');d.textContent=s;notes.prepend(d);while(notes.children.length>8)notes.lastChild.remove();updStore()}
+function updStore(){if(stage&&stage.scene==='ship'){document.getElementById('l1').textContent='hull';document.getElementById('l2').textContent='engine';woodEl.textContent=hull;fireEl.textContent=engine;return}if(stage&&stage.scene==='fab'){document.getElementById('l1').textContent='alien alloy';document.getElementById('l2').textContent='built';woodEl.textContent=alloy;fireEl.textContent=made;return}const w=stage&&stage.scene==='world';document.getElementById('l1').textContent=w?'water':'wood';document.getElementById('l2').textContent=w?'distance':'fire';woodEl.textContent=w?water:wood;fireEl.textContent=w?Math.round(dist/10)+' leagues':FIRE[fire]}
+function cooldown(bt,ms){const bar=document.createElement('span');bar.className='cd';bt.append(bar);bt.disabled=true;
+  bar.animate([{width:'100%'},{width:'0%'}],{duration:ms,easing:'linear'}).onfinish=()=>{bar.remove();bt.disabled=false}}
+const STAGES=[
+  {id:'dark-room',name:'A Dark Room',ready:true,fire:0,wood:5,acts:['light'],note:'the room is freezing. the fire is dead.'},
+  {id:'firelit-room',name:'A Firelit Room',ready:true,fire:3,wood:4,acts:['stoke'],note:'the fire is burning. the light spills from the windows, out into the dark.'},
+  {id:'stranger',name:'The Stranger',ready:true,fire:3,wood:4,acts:['stoke','replay'],note:'the fire is burning. the wind howls outside.'},
+  {id:'silent-forest',name:'A Silent Forest',ready:true,scene:'forest',fire:3,wood:0,acts:['gather'],note:'the sky is grey and the wind blows relentlessly.'},
+  {id:'village',name:'A Lonely Hut to A Raucous Village',ready:true,scene:'forest',fire:3,wood:20,acts:['hut','unhut'],note:'the builder puts up a hut, out in the forest. says word will get around.'},
+  {id:'dusty-path',name:'A Dusty Path',ready:true,scene:'path',fire:3,wood:20,acts:['pack','embark'],note:'the path leads out of the village, into the dust.'},
+  {id:'barren-world',name:'A Barren World',ready:true,scene:'world',fire:3,wood:0,acts:['walk','rest'],note:'the world stretches out, flat and white under the sun.'},
+  {id:'fabricator',name:'A Whirring Fabricator',ready:true,scene:'fab',fire:3,wood:0,acts:['fab'],note:'the familiar hum of wanderer machinery.'},
+  {id:'starship',name:'An Old Starship',ready:true,scene:'ship',fire:3,wood:0,acts:['hull','engine','lift'],note:'somewhere above the debris cloud, the wanderer fleet hovers.'}
+];
+const ACT={
+  light:{text:'light fire',cd:2500,run(){if(wood<5){note('not enough wood to get the fire going.');return false}wood-=5;fire=2;note('the fire is '+FIRE[fire]+'.')}},
+  replay:{text:'replay arrival',cd:600,run(){st0=t;fired.clear();notes.textContent='';note(stage.note0)}},
+  hut:{text:'build hut',cd:500,run(){if(huts>=HUTS.length){note('there is no more room for huts.');return false}const was=VNAME(huts);huts++;note(huts%3?'the builder puts up a hut. more wanderers come to stay.':'smoke rises from another chimney.');setLoc(was)}},
+  unhut:{text:'remove hut',cd:300,run(){if(huts<=1)return false;const was=VNAME(huts);huts--;setLoc(was)}},
+  pack:{text:'pack supplies',cd:800,run(){if(embarkAt>=0)return false;if(packed>=3){note('the pack is full.');return false}packed++;note(['cured meat, wrapped tight.','a torch, a waterskin.','the bag is heavy now.'][packed-1])}},
+  embark:{text:'embark',cd:1000,run(){if(embarkAt<0){embarkAt=t;note('night falls. the wanderer sets out down the dusty path.')}else{embarkAt=-1;pool=null;fired.delete('east');note('morning. back at the edge of the village.')}}},
+  walk:{text:'walk east',cd:2000,run(){if(water<=0){note('no water left. the wanderer can go no further.');return false}walkUntil=t+1.8;water--;
+    const before=Math.floor(dist/120);dist+=30;
+    if(Math.floor(dist/120)>before){water=8;note('an outpost. there is water here.')}
+    else note(water===0?'the last of the water is gone.':water<=2?'water is running low.':['the ground is cracked and dry.','nothing moves out here.','the sun beats down.'][water%3])}},
+  rest:{text:'rest in shade',cd:3000,run(){note('the wanderer waits for the heat to pass.')}},
+  fab:{text:'fabricate',cd:4200,run(){if(alloy<1){note('not enough alien alloy.');return false}alloy--;fabAt=t;const it=ITEMS[made%ITEMS.length];made++;
+    note('the fabricator whirs. '+(it==='hypo'?'a hypo':'a'+(/^[aeiou]/.test(it)?'n ':' ')+it)+' takes shape.');setTimeout(()=>updStore(),4000)}},
+  hull:{text:'reinforce hull',cd:1200,run(){if(liftAt>=0||hull>=8)return false;hull++;note('the hull is patched with alien alloy.')}},
+  engine:{text:'upgrade engine',cd:1200,run(){if(liftAt>=0||engine>=4)return false;engine++;note('the engine hums a little louder.')}},
+  lift:{text:'lift off',cd:1500,run(){if(liftAt<0){liftAt=t;note('the wanderer climbs aboard. the hatch closes.')}else{liftAt=-1;fired.delete('free');note('the old ship rests in its crater.')}}},
+  gather:{text:'gather wood',cd:4000,run(){wood+=10;carried=Math.min(5,carried+1);note('dry brush and dead branches litter the forest floor.')}},
+  stoke:{text:'stoke fire',cd:2500,run(){if(!wood){note('not enough wood to get the fire going.');return false}wood--;fire=Math.min(4,fire+1);note('the fire is '+FIRE[fire]+'.')}}
+};
+const stagesEl=document.getElementById('stages'),acts=document.getElementById('acts'),soon=document.getElementById('soon');
+STAGES.forEach(st=>st.note0=st.note);
+STAGES.forEach((st,i)=>{const b=document.createElement('button');b.dataset.id=st.id;
+  b.innerHTML='<span class="dot'+(st.ready?' on':'')+'"></span>';b.append((i+1)+'. '+st.name);
+  b.addEventListener('click',()=>{location.hash=st.id});stagesEl.append(b)});
+function setLoc(was){const n=VNAME(huts);document.getElementById('loc').textContent=n+' ('+huts+(huts>1?' huts)':' hut)');if(was&&was!==n)note('the village is now '+n.toLowerCase().replace(/^a /,'a ')+'.')}
+function go(id){
+  const st=STAGES.find(x=>x.id===id)||STAGES[0];stage=st;
+  for(const b of stagesEl.children)b.setAttribute('aria-current',b.dataset.id===st.id);
+  document.getElementById('loc').textContent=st.name;
+  notes.textContent='';
+  st0=t;fired.clear();sNow=null;doorO=0;carried=0;huts=1;packed=0;embarkAt=-1;water=8;dist=0;walkUntil=0;vis=0;alloy=6;made=0;fabAt=-9;hull=0;engine=0;liftAt=-1;
+  if(st.ready){fire=st.fire;fl=LIGHT[fire];wood=st.wood}
+  document.getElementById('store').hidden=!st.ready;
+  soon.classList.toggle('on',!st.ready);
+  acts.textContent='';
+  for(const a of st.acts||[]){const bt=document.createElement('button');bt.className='btn';bt.textContent=ACT[a].text;
+    bt.addEventListener('click',()=>{if(ACT[a].run()!==false)cooldown(bt,ACT[a].cd)});acts.append(bt)}
+  if(st.id==='village')setLoc();
+  updStore();
+  tgt.x=cam.x=HOME.x;tgt.y=cam.y=HOME.y;
+  note(st.note);
+}
+addEventListener('hashchange',()=>go(location.hash.slice(1)));
+addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('canvas,input'))return;const n=+e.key;if(n>=1&&n<=STAGES.length)location.hash=STAGES[n-1].id});
+setInterval(()=>{if(stage&&stage.ready&&fire>0){fire--;note('the fire is '+FIRE[fire]+'.')}},30000);
+go(location.hash.slice(1));
+
+let prev=performance.now(),acc=0;
+function frame(now){
+  const dt=Math.min(0.05,Math.max(0,(now-prev)/1000));prev=now;t+=dt;acc+=dt;
+  if(acc>0.11){acc=0;tick++;flick=0.92+Math.random()*0.16}
+  if(inside&&(edge.x||edge.y)){tgt.x+=edge.x*40*dt;tgt.y+=edge.y*30*dt;clamp()}
+  const e=reduce?1:Math.min(1,dt*6);cam.x+=(tgt.x-cam.x)*e;cam.y+=(tgt.y-cam.y)*e;
+  fl+=(LIGHT[fire]-fl)*Math.min(1,dt*1.5);
+  if(stage&&stage.scene==='world'){if(t<walkUntil)vis+=dt*16.7;vis=Math.min(vis,dist);}
+  if(stage&&stage.id==='stranger'){const ts=t-st0;sNow=strangerAt(ts);doorO=doorAt(ts);
+    for(const [at,msg] of STORY)if(ts>=at&&!fired.has(at)){fired.add(at);note(msg)}}
+  else{sNow=null;doorO=0}
+  if(stage&&stage.scene==='path'&&embarkAt>=0&&!inside){const ts=t-embarkAt,i=Math.max(0,Math.min(3,Math.floor((ts-BEAT0)/BEATLEN))),y=ts<BEAT0?66:BEATS[i][0];tgt.x=Math.max(0,Math.min(W-VW,190-(y-44)/28*84-32));tgt.y=Math.min(H-VH,HOME.y+6)}
+  if(stage&&stage.scene==='ship'&&liftAt>=0&&!inside){const ls=t-liftAt;if(ls>1.5){tgt.x=W-VW;tgt.y=ls>4?0:HOME.y}}
+  const off=cam.x-HOME.x;glance=off>10?1:off<-10?-1:0;
+  if(!glance&&sNow)glance=sNow.x>116?1:sNow.x<92?-1:0;
+  if(stage&&stage.ready){build();render()}else{g.fillStyle='#000';g.fillRect(0,0,VW,VH)}
+  ui();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
